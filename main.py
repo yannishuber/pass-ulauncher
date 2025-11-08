@@ -35,6 +35,11 @@ NO_FILENAME_ITEM = ExtensionResultItem(icon=WARNING_ICON,
                                        description='Please check your arguments.',
                                        on_enter=DoNothingAction())
 
+NO_OTP_KEY_ITEM = ExtensionResultItem(icon=WARNING_ICON,
+                                      name='Please enter filename and OTP secret',
+                                      description='Usage: potp <path/to/password> <SECRET>',
+                                      on_enter=DoNothingAction())
+
 
 class PassExtension(Extension):
     """ Extension class, does the searching """
@@ -55,27 +60,31 @@ class PassExtension(Extension):
             pattern = ''
 
         if depth:
-            max_depth = '-maxdepth {} '.format(str(depth))
+            max_depth = ['-maxdepth', str(depth)]
         else:
-            max_depth = ''
+            max_depth = []
 
         searching_path = os_path.join(store_location, path)
 
-        cmd_files = ("find {} {}-type f -not " +
-                     "-path *.git* -not -name .* -iname *{}*").format(searching_path,
-                                                                      max_depth,
-                                                                      pattern)
+        cmd_files = ['find', searching_path] + max_depth + [
+            '-type', 'f',
+            '-not', '-path', '*.git*',
+            '-not', '-name', '.*',
+            '-iname', '*{}*'.format(pattern)
+        ]
 
-        cmd_dirs = ("find {} {}-type d -not " +
-                    "-path *.git* -not -name .* -iname *{}*").format(searching_path,
-                                                                     max_depth,
-                                                                     pattern)
+        cmd_dirs = ['find', searching_path] + max_depth + [
+            '-type', 'd',
+            '-not', '-path', '*.git*',
+            '-not', '-name', '.*',
+            '-iname', '*{}*'.format(pattern)
+        ]
 
         files = re.findall("{}/*(.+).gpg".format(searching_path),
-                           check_output(cmd_files.split(" ")).decode("utf-8"))
+                           check_output(cmd_files).decode("utf-8"))
 
         dirs = re.findall("{}/*(.+)".format(searching_path),
-                          check_output(cmd_dirs.split(" ")).decode("utf-8"))
+                          check_output(cmd_dirs).decode("utf-8"))
 
         files.sort()
         dirs.sort()
@@ -192,6 +201,49 @@ class KeywordQueryEventListener(EventListener):
                     description='Enter to generate and save password',
                     on_enter=action))
 
+            if query_keyword == extension.preferences['pass-otp']:
+
+                # OTP mode: parse arguments to extract password path and OTP secret
+                if not query_args or ' ' not in query_args:
+                    # No OTP secret provided yet
+                    misc.append(NO_OTP_KEY_ITEM)
+                else:
+                    # Split into password path and OTP secret
+                    parts = query_args.split(' ', 1)
+                    otp_path = parts[0].strip()
+                    otp_secret = parts[1].strip() if len(parts) > 1 else ''
+
+                    if otp_secret:
+                        # Extract the name from the path for the issuer
+                        otp_name = os_path.basename(otp_path)
+
+                        # Check if the password entry already exists
+                        store_location = os_path.expanduser(self.extension.preferences['store-location'])
+                        full_path = os_path.join(store_location, otp_path + '.gpg')
+
+                        if os_path.exists(full_path):
+                            # Entry exists, use append
+                            action = RunScriptAction(
+                                "echo '{}' | pass otp append -s -e --issuer '{}' '{}'".format(
+                                    otp_secret, otp_name, otp_path),
+                                None)
+                            description_text = 'Enter to append OTP secret to existing password entry'
+                        else:
+                            # Entry doesn't exist, use insert
+                            action = RunScriptAction(
+                                "echo '{}' | pass otp insert -s -e --issuer '{}' '{}'".format(
+                                    otp_secret, otp_name, otp_path),
+                                None)
+                            description_text = 'Enter to create new OTP entry'
+
+                        misc.append(ExtensionResultItem(
+                            icon=PASSWORD_ICON,
+                            name='Add OTP to /{}'.format(otp_path),
+                            description=description_text,
+                            on_enter=action))
+                    else:
+                        misc.append(NO_OTP_KEY_ITEM)
+
             # If the specified path doesn't exist it makes no sense to search for a password
             if not path_not_exists:
                 files, dirs = self.extension.search(path=path, pattern=pattern, depth=depth)
@@ -199,6 +251,11 @@ class KeywordQueryEventListener(EventListener):
         if query_keyword == extension.preferences['pass-generate']:
 
             # If we are in generation mode we can remove the files
+            files = []
+
+        if query_keyword == extension.preferences['pass-otp']:
+
+            # If we are in OTP mode we can remove the files
             files = []
 
         return RenderResultListAction(misc + self.render_results(path, files, dirs, query_keyword))
