@@ -23,6 +23,13 @@
             "default_value": "pg"
         },
         {
+            "id": "pass-otp",
+            "type": "keyword",
+            "name": "Pass OTP",
+            "description": "Add OTP/TOTP keys to password store entries",
+            "default_value": "potp"
+        },
+        {
             "id": "store-location",
             "type": "input",
             "name": "Password store location",
